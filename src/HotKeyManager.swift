@@ -66,6 +66,7 @@ class HotKeyManager {
 		onActivated?()
 	}
 
+	@discardableResult
 	func reregister() -> Bool {
 		return registerHotKey() && setupEventHandler()
 	}

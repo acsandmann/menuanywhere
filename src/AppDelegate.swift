@@ -33,7 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	private func showMenu(at location: NSPoint) {
 		cleanupActiveMenu()
 
-		guard let app = NSWorkspace.shared.frontmostApplication else { return }
+		guard let app = NSWorkspace.shared.frontmostApplication else {
+			hotKeyManager.reregister()
+			return
+		}
 
 		currentApp = app
 
@@ -47,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			CFGetTypeID(menuBarElement as CFTypeRef) == AXUIElementGetTypeID()
 		else {
 			print("Failed to get menu bar")
+			hotKeyManager.reregister()
 			return
 		}
 
@@ -114,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			DispatchQueue.main.async { [weak self] in
 				self?.cleanupActiveMenu()
 			}
-			_ = hotKeyManager.reregister()
+			hotKeyManager.reregister()
 		}
 	}
 
