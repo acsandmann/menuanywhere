@@ -5,7 +5,8 @@ struct HotKeyConfig: Codable {
 	let modifiers: [String]
 
 	static func load() -> HotKeyConfig {
-		let configHome = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"] ?? "~/.config"
+		let envConfigHome = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
+		let configHome = (envConfigHome?.isEmpty == false ? envConfigHome! : "~/.config")
 		let configPath = (configHome as NSString).expandingTildeInPath + "/menuanywhere/config.json"
 
 		do {

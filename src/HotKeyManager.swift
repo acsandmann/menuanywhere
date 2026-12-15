@@ -1,6 +1,6 @@
 import Carbon
 
-class HotKeyManager {
+final class HotKeyManager {
 	static let signature: OSType = 0x4D62_6172 // "Mbar"
 	private static let hotKeyID = EventHotKeyID(signature: signature, id: 1)
 	private static let eventType = EventTypeSpec(
@@ -10,24 +10,29 @@ class HotKeyManager {
 
 	private var hotKeyRef: EventHotKeyRef?
 	private var eventHandlerRef: EventHandlerRef?
-	private var keyCode: UInt32!
-	private var modifiers: UInt32!
 
-	var onActivated: (() -> Void)?
+	var onActivated: ((EventTime) -> Void)?
 
+	deinit {
+		cleanup()
+	}
+
+	@discardableResult
 	func setup() -> Bool {
+		cleanup()
+
 		let config = HotKeyConfig.load()
 
-		guard let code = KeyMappings.keys[config.key.lowercased()] else {
+		guard let keyCode = KeyMappings.keys[config.key.lowercased()] else {
 			print("Unknown key: \(config.key)")
 			return false
 		}
 
-		keyCode = code
-		modifiers = config.modifiers.compactMap { KeyMappings.modifiers[$0.lowercased()] }
+		let modifiers = config.modifiers
+			.compactMap { KeyMappings.modifiers[$0.lowercased()] }
 			.reduce(0, |)
 
-		guard registerHotKey(), setupEventHandler() else {
+		guard registerHotKey(keyCode: keyCode, modifiers: modifiers), setupEventHandler() else {
 			cleanup()
 			return false
 		}
@@ -45,14 +50,12 @@ class HotKeyManager {
 		}
 	}
 
-	@discardableResult
-	private func registerHotKey() -> Bool {
-		return RegisterEventHotKey(
+	private func registerHotKey(keyCode: UInt32, modifiers: UInt32) -> Bool {
+		RegisterEventHotKey(
 			keyCode, modifiers, Self.hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef
 		) == noErr
 	}
 
-	@discardableResult
 	private func setupEventHandler() -> Bool {
 		let context = Unmanaged.passUnretained(self).toOpaque()
 		var eventType = Self.eventType
@@ -61,13 +64,8 @@ class HotKeyManager {
 		) == noErr
 	}
 
-	func handlePress() {
-		cleanup()
-		onActivated?()
-	}
-
-	func reregister() -> Bool {
-		return registerHotKey() && setupEventHandler()
+	fileprivate func handlePress(eventTime: EventTime) {
+		onActivated?(eventTime)
 	}
 }
 
@@ -76,11 +74,10 @@ private func hotKeyHandler(
 	theEvent: EventRef?,
 	userData: UnsafeMutableRawPointer?
 ) -> OSStatus {
-	guard let userData = userData, let event = theEvent else {
+	guard let userData, let event = theEvent else {
 		return OSStatus(eventNotHandledErr)
 	}
 
-	let manager = Unmanaged<HotKeyManager>.fromOpaque(userData).takeUnretainedValue()
 	var hotKeyID = EventHotKeyID()
 
 	guard
@@ -88,11 +85,18 @@ private func hotKeyHandler(
 			event, EventParamName(kEventParamDirectObject),
 			EventParamType(typeEventHotKeyID), nil,
 			MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID
-		) == noErr, hotKeyID.signature == HotKeyManager.signature
+		) == noErr,
+		hotKeyID.signature == HotKeyManager.signature
 	else {
 		return OSStatus(eventNotHandledErr)
 	}
 
-	DispatchQueue.main.async { manager.handlePress() }
+	let eventTime = GetEventTime(event)
+	let manager = Unmanaged<HotKeyManager>.fromOpaque(userData).takeUnretainedValue()
+	if Thread.isMainThread {
+		manager.handlePress(eventTime: eventTime)
+	} else {
+		DispatchQueue.main.async { manager.handlePress(eventTime: eventTime) }
+	}
 	return noErr
 }

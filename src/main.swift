@@ -5,18 +5,16 @@ do {
 
 	AccessibilityManager.ensurePermissions()
 
-	let delegate = AppDelegate(singletonLock: singletonLock)
-	NSApplication.shared.delegate = delegate
+	let app = NSApplication.shared
+	app.setActivationPolicy(.accessory)
 
-	NotificationCenter.default.addObserver(
-		delegate,
-		selector: #selector(delegate.menuDidEndTracking(_:)),
-		name: NSMenu.didEndTrackingNotification,
-		object: nil
-	)
+	let delegate = AppDelegate(singletonLock: singletonLock)
+	app.delegate = delegate
 
 	print("Starting menuanywhere...")
-	_ = NSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv)
+	withExtendedLifetime(delegate) {
+		app.run()
+	}
 } catch SingletonLock.Error.instanceAlreadyRunning {
 	print(
 		"menuanywhere is already running. please close the existing instance before starting a new one."

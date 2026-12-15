@@ -8,4 +8,4 @@ clean:
 format:
 	swiftformat src
 
-.PHONY: clean
+.PHONY: clean format

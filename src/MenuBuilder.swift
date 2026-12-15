@@ -1,18 +1,35 @@
 import Cocoa
 import ObjectiveC
 
-class MenuBuilder {
-	private static let itemAttributeKeys = [
-		"AXTitle", "AXRole", "AXRoleDescription", "AXEnabled",
-		"AXMenuItemMarkChar", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXChildren",
+final class MenuBuilder {
+	private static let topLevelAttributes: CFArray = [
+		kAXTitleAttribute as CFString,
+		kAXRoleAttribute as CFString,
+		kAXRoleDescriptionAttribute as CFString,
+		kAXEnabledAttribute as CFString,
+		kAXChildrenAttribute as CFString,
+	] as CFArray
+
+	private static let submenuAttributes: CFArray = [
+		kAXTitleAttribute as CFString,
+		kAXRoleAttribute as CFString,
+		kAXEnabledAttribute as CFString,
+		kAXChildrenAttribute as CFString,
+		kAXMenuItemMarkCharAttribute as CFString,
+		kAXMenuItemCmdCharAttribute as CFString,
+		kAXMenuItemCmdModifiersAttribute as CFString,
+	] as CFArray
+
+	private let boldAttributes: [NSAttributedString.Key: Any] = [
+		.font: NSFontManager.shared.convert(
+			NSFont.menuFont(ofSize: NSFont.systemFontSize),
+			toHaveTrait: .boldFontMask
+		),
 	]
-	private let boldFont = NSFontManager.shared.convert(
-		NSFont.menuFont(ofSize: NSFont.systemFontSize), toHaveTrait: .boldFontMask
-	)
 
 	func buildMenu(from element: AXUIElement, target: AnyObject?, action: Selector?) -> [NSMenuItem]
 	{
-		return autoreleasepool {
+		autoreleasepool {
 			buildMenuItems(from: element, target: target, action: action, isSubmenu: false)
 		}
 	}
@@ -20,24 +37,9 @@ class MenuBuilder {
 	func buildSubmenu(from element: AXUIElement, target: AnyObject?, action: Selector?)
 		-> [NSMenuItem]
 	{
-		return autoreleasepool {
+		autoreleasepool {
 			buildMenuItems(from: element, target: target, action: action, isSubmenu: true)
 		}
-	}
-
-	func buildSubmenu(
-		fromChildren children: [AXUIElement],
-		itemsData: [[String: Any]],
-		target: AnyObject?,
-		action: Selector?
-	) -> [NSMenuItem] {
-		return buildMenuItems(
-			children: children,
-			itemsData: itemsData,
-			target: target,
-			action: action,
-			isSubmenu: true
-		)
 	}
 
 	private func buildMenuItems(
@@ -45,34 +47,9 @@ class MenuBuilder {
 	) -> [NSMenuItem] {
 		guard let children = element.getChildren() else { return [] }
 
-		let itemsData = autoreleasepool {
-			var results: [[String: Any]] = []
-			results.reserveCapacity(children.count)
+		let attributeKeys = isSubmenu ? Self.submenuAttributes : Self.topLevelAttributes
+		let expectedCount = CFArrayGetCount(attributeKeys)
 
-			for child in children {
-				if let values = child.getMultipleAttributes(Self.itemAttributeKeys) {
-					results.append(values)
-				} else {
-					results.append([:])
-				}
-			}
-
-			return results
-		}
-
-		return buildMenuItems(
-			children: children, itemsData: itemsData, target: target, action: action,
-			isSubmenu: isSubmenu
-		)
-	}
-
-	private func buildMenuItems(
-		children: [AXUIElement],
-		itemsData: [[String: Any]],
-		target: AnyObject?,
-		action: Selector?,
-		isSubmenu: Bool
-	) -> [NSMenuItem] {
 		var items: [NSMenuItem] = []
 		items.reserveCapacity(children.count)
 
@@ -80,37 +57,90 @@ class MenuBuilder {
 		var isFirst = true
 		var needsSeparator = false
 
-		for (index, child) in children.enumerated() {
+		for child in children {
 			autoreleasepool {
-				let itemData = itemsData[index]
-				let isApple = isAppleMenuItem(
-					title: itemData["AXTitle"] as? String, itemData: itemData
+				guard
+					let values = child.getMultipleAttributes(
+						attributeKeys, expectedCount: expectedCount
+					)
+				else {
+					return
+				}
+
+				let title = values[0] as? String ?? ""
+				let role = values[1] as? String ?? ""
+
+				if title.isEmpty || role == "AXSeparator" {
+					needsSeparator = true
+					return
+				}
+
+				let isEnabled: Bool
+				let subChildren: [AXUIElement]?
+				let mark: String?
+				let cmd: String?
+				let mods: Int?
+				let isApple: Bool
+
+				if isSubmenu {
+					isEnabled = values[2] as? Bool ?? true
+					subChildren = values[3] as? [AXUIElement]
+					mark = values[4] as? String
+					cmd = values[5] as? String
+					mods = values[6] as? Int
+					isApple = false
+				} else {
+					let roleDescription = values[2] as? String
+					isEnabled = values[3] as? Bool ?? true
+					subChildren = values[4] as? [AXUIElement]
+					mark = nil
+					cmd = nil
+					mods = nil
+					isApple = title == "Apple" || roleDescription == "Apple menu"
+				}
+
+				let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+				item.representedObject = child
+				item.isEnabled = isEnabled
+
+				if let mark, !mark.isEmpty {
+					item.state = mark == "✓" ? .on : (mark == "•" ? .mixed : .off)
+				}
+
+				if let cmd, !cmd.isEmpty {
+					item.keyEquivalent = cmd.lowercased()
+					item.keyEquivalentModifierMask = .fromAXModifiers(mods)
+				}
+
+				let hasSubmenu = attachSubmenu(
+					to: item, subChildren: subChildren, delegate: target as? NSMenuDelegate
 				)
-				if let item = buildSingleMenuItem(
-					from: child,
-					itemData: itemData,
-					target: target,
-					action: action,
-					isSubmenu: isSubmenu,
-					isFirst: &isFirst,
-					isApple: isApple
-				) {
-					if item.isSeparatorItem {
-						needsSeparator = true
-						return
-					}
 
-					if needsSeparator, !items.isEmpty {
-						items.append(.separator())
-						needsSeparator = false
-					}
+				if !hasSubmenu, isEnabled {
+					item.target = target
+					item.action = action
+				}
 
-					if isApple {
-						appleItem = item
-					} else {
-						items.append(item)
+				if !isSubmenu, isFirst || isApple {
+					item.attributedTitle = NSAttributedString(
+						string: title, attributes: boldAttributes
+					)
+					if !isApple {
+						isFirst = false
 					}
 				}
+
+				if isApple {
+					appleItem = item
+					return
+				}
+
+				if needsSeparator, !items.isEmpty {
+					items.append(.separator())
+					needsSeparator = false
+				}
+
+				items.append(item)
 			}
 		}
 
@@ -124,79 +154,25 @@ class MenuBuilder {
 		return items
 	}
 
-	private func buildSingleMenuItem(
-		from child: AXUIElement,
-		itemData: [String: Any],
-		target: AnyObject?,
-		action: Selector?,
-		isSubmenu: Bool,
-		isFirst: inout Bool,
-		isApple: Bool
-	) -> NSMenuItem? {
-		let title = itemData["AXTitle"] as? String ?? ""
-		let role = itemData["AXRole"] as? String ?? ""
-
-		if title.isEmpty || role == "AXSeparator" {
-			return .separator()
-		}
-
-		let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-		item.representedObject = child
-
-		item.isEnabled = itemData["AXEnabled"] as? Bool ?? true
-
-		if let mark = itemData["AXMenuItemMarkChar"] as? String, !mark.isEmpty {
-			item.state = mark == "✓" ? .on : (mark == "•" ? .mixed : .off)
-		}
-
-		setKeyboardShortcut(for: item, from: itemData)
-
-		let hasSubmenu = handleSubmenu(for: item, from: itemData, target: target, action: action)
-
-		if !hasSubmenu && item.isEnabled {
-			item.target = target
-			item.action = action
-		}
-
-		if !isSubmenu, isFirst || isApple {
-			item.attributedTitle = NSAttributedString(
-				string: item.title,
-				attributes: [.font: boldFont]
-			)
-			if !isApple {
-				isFirst = false
-			}
-		}
-
-		return item
-	}
-
-	private func setKeyboardShortcut(for item: NSMenuItem, from values: [String: Any]) {
-		guard let cmd = values["AXMenuItemCmdChar"] as? String, !cmd.isEmpty else { return }
-
-		item.keyEquivalent = cmd.lowercased()
-		let flags = NSEvent.ModifierFlags.fromAXModifiers(values["AXMenuItemCmdModifiers"] as? Int)
-		item.keyEquivalentModifierMask = flags
-	}
-
-	private func handleSubmenu(
-		for item: NSMenuItem,
-		from values: [String: Any],
-		target: AnyObject?,
-		action _: Selector?
+	private func attachSubmenu(
+		to item: NSMenuItem,
+		subChildren: [AXUIElement]?,
+		delegate: NSMenuDelegate?
 	) -> Bool {
-		guard let subChildren = values["AXChildren"] as? [AXUIElement],
-			!subChildren.isEmpty,
-			let firstSub = subChildren.first,
-			let subRole = firstSub.getAttribute("AXRole") as? String,
+		guard
+			let firstSub = subChildren?.first,
+			let subRole = firstSub.getRole(),
 			subRole == "AXMenu"
 		else {
 			return false
 		}
 
 		let submenu = NSMenu(title: item.title)
-
-		submenu.delegate = target as? NSMenuDelegate
+		submenu.autoenablesItems = false
+		if #available(macOS 15.2, *) {
+			submenu.automaticallyInsertsWritingToolsItems = false
+		}
+		submenu.delegate = delegate
 		submenu.axRootElement = firstSub
 		item.submenu = submenu
 
@@ -204,19 +180,15 @@ class MenuBuilder {
 	}
 }
 
-extension MenuBuilder {
-	fileprivate func isAppleMenuItem(title: String?, itemData: [String: Any]) -> Bool {
-		return title == "Apple" || (itemData["AXRoleDescription"] as? String) == "Apple menu"
-	}
-}
-
 private var kAXRootElementAssociatedKey: UInt8 = 0
-private var kIsPopulatingAssociatedKey: UInt8 = 0
 
 extension NSMenu {
 	var axRootElement: AXUIElement? {
 		get {
-			guard let obj = objc_getAssociatedObject(self, &kAXRootElementAssociatedKey) else {
+			guard
+				let obj = objc_getAssociatedObject(self, &kAXRootElementAssociatedKey),
+				CFGetTypeID(obj as CFTypeRef) == AXUIElementGetTypeID()
+			else {
 				return nil
 			}
 			return (obj as! AXUIElement)
@@ -227,76 +199,56 @@ extension NSMenu {
 			)
 		}
 	}
-
-	var isPopulatingAsynchronously: Bool {
-		get {
-			return (objc_getAssociatedObject(self, &kIsPopulatingAssociatedKey) as? NSNumber)?
-				.boolValue ?? false
-		}
-		set {
-			objc_setAssociatedObject(
-				self, &kIsPopulatingAssociatedKey, NSNumber(value: newValue),
-				.OBJC_ASSOCIATION_RETAIN_NONATOMIC
-			)
-		}
-	}
 }
 
 extension AXUIElement {
-	func getAttribute(_ name: String) -> Any? {
-		return autoreleasepool {
-			var value: AnyObject?
-			return AXUIElementCopyAttributeValue(self, name as CFString, &value) == .success
-				? value : nil
+	private static let axRoleAttribute = kAXRoleAttribute as CFString
+	private static let axChildrenAttribute = kAXChildrenAttribute as CFString
+
+	func getRole() -> String? {
+		var value: AnyObject?
+		guard AXUIElementCopyAttributeValue(self, Self.axRoleAttribute, &value) == .success else {
+			return nil
 		}
+		return value as? String
 	}
 
 	func getChildren() -> [AXUIElement]? {
-		return autoreleasepool {
-			var value: AnyObject?
-			guard AXUIElementCopyAttributeValue(self, "AXChildren" as CFString, &value) == .success,
-				let children = value as? [AXUIElement], !children.isEmpty
-			else {
-				return nil
-			}
-			return children
+		var value: AnyObject?
+		guard
+			AXUIElementCopyAttributeValue(self, Self.axChildrenAttribute, &value) == .success,
+			let children = value as? [AXUIElement], !children.isEmpty
+		else {
+			return nil
 		}
+		return children
 	}
 
-	func getMultipleAttributes(_ names: [String]) -> [String: Any]? {
-		return autoreleasepool {
-			let attrs = names as CFArray
-			var values: CFArray?
-			let options = AXCopyMultipleAttributeOptions(rawValue: 0)
+	func getMultipleAttributes(_ attrs: CFArray, expectedCount: Int) -> [Any]? {
+		var values: CFArray?
+		let options = AXCopyMultipleAttributeOptions(rawValue: 0)
 
-			guard AXUIElementCopyMultipleAttributeValues(self, attrs, options, &values) == .success,
-				let results = values as? [Any], results.count == names.count
-			else { return nil }
-
-			var dict: [String: Any] = [:]
-			dict.reserveCapacity(names.count)
-
-			for i in 0..<names.count {
-				let value = results[i]
-				if !(value is NSNull) {
-					dict[names[i]] = value
-				}
-			}
-			return dict.isEmpty ? nil : dict
+		guard
+			AXUIElementCopyMultipleAttributeValues(self, attrs, options, &values) == .success,
+			let results = values as? [Any], results.count == expectedCount
+		else {
+			return nil
 		}
+
+		return results
 	}
 }
 
 extension NSEvent.ModifierFlags {
-	// AXMenuItemCmdModifiers
+	// AXMenuItemModifiers (AXAttributeConstants.h)
 	static func fromAXModifiers(_ maybeMods: Int?) -> NSEvent.ModifierFlags {
 		guard let mods = maybeMods else { return [.command] }
 		var flags: NSEvent.ModifierFlags = []
 		if mods & 1 != 0 { flags.insert(.shift) }
 		if mods & 2 != 0 { flags.insert(.option) }
 		if mods & 4 != 0 { flags.insert(.control) }
-		if mods & 8 != 0 { flags.insert(.command) }
-		if flags.isEmpty { flags.insert(.command) }
+		if mods & 8 == 0 { flags.insert(.command) }
+		if mods & 16 != 0 { flags.insert(.function) }
 		return flags
 	}
 }
