@@ -1,6 +1,29 @@
 import Carbon
 import Cocoa
 
+final class MenuAnywhereApplication: NSApplication {
+	var onTrackingEvent: ((NSEvent) -> Bool)?
+
+	override func nextEvent(
+		matching mask: NSEvent.EventTypeMask,
+		until expiration: Date?,
+		inMode mode: RunLoop.Mode,
+		dequeue deqFlag: Bool
+	) -> NSEvent? {
+		guard
+			let event = super.nextEvent(
+				matching: mask, until: expiration, inMode: mode, dequeue: deqFlag
+			)
+		else {
+			return nil
+		}
+		if deqFlag, let handler = onTrackingEvent, handler(event) {
+			return nil
+		}
+		return event
+	}
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	private enum MenuState {
 		case idle
@@ -10,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	}
 
 	private let singletonLock: SingletonLock
+	private let accessibilityManager = AccessibilityManager()
 	private let hotKeyManager = HotKeyManager()
 	private let menuBuilder = MenuBuilder()
 	private var currentApp: NSRunningApplication?
@@ -24,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	private static let axMenuBarAttribute = kAXMenuBarAttribute as CFString
 	private static let axPressAction = kAXPressAction as CFString
 	private static let appActivationDelay: TimeInterval = 0.1
+	private static let hotKeyPressedSubtype: Int16 = 6
 
 	init(singletonLock: SingletonLock) {
 		self.singletonLock = singletonLock
@@ -31,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	}
 
 	func applicationDidFinishLaunching(_: Notification) {
+		accessibilityManager.ensurePermissions()
+
 		hotKeyManager.onActivated = { [weak self] eventTime in
 			self?.handleHotKey(eventTime: eventTime)
 		}
@@ -58,7 +85,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		}
 	}
 
+	private func handleTrackingEvent(_ event: NSEvent) -> Bool {
+		let isHotKeyEvent =
+			(event.type == .systemDefined && event.subtype.rawValue == Self.hotKeyPressedSubtype)
+			|| hotKeyManager.matchesKeyEvent(event)
+		guard isHotKeyEvent else { return false }
+
+		switch menuState {
+		case let .open(menu):
+			menuState = .closing
+			menu.cancelTracking()
+			return true
+		case .closing:
+			return true
+		case .idle, .pendingOpen:
+			return false
+		}
+	}
+
 	func applicationWillTerminate(_: Notification) {
+		accessibilityManager.stopPolling()
 		hotKeyManager.cleanup()
 		if let menu = activeMenu {
 			cleanupMenu(menu)
@@ -67,6 +113,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 	private func showMenu(at location: NSPoint, generation: UInt64) {
 		guard case let .pendingOpen(pendingGen) = menuState, pendingGen == generation else {
+			return
+		}
+
+		if !accessibilityManager.isTrusted {
+			menuState = .idle
+			accessibilityManager.handleUntrustedTrigger()
 			return
 		}
 
@@ -87,16 +139,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 		let appElement = AXUIElementCreateApplication(app.processIdentifier)
 		var menuBar: AnyObject?
+		let axStatus = AXUIElementCopyAttributeValue(appElement, Self.axMenuBarAttribute, &menuBar)
 
 		guard
-			AXUIElementCopyAttributeValue(appElement, Self.axMenuBarAttribute, &menuBar)
-				== .success,
+			axStatus == .success,
 			let menuBarElement = menuBar,
 			CFGetTypeID(menuBarElement as CFTypeRef) == AXUIElementGetTypeID()
 		else {
-			print("Failed to get menu bar")
+			print("Failed to get menu bar (AXError \(axStatus.rawValue))")
 			currentApp = nil
 			menuState = .idle
+			if axStatus == .apiDisabled, !accessibilityManager.isTrusted {
+				accessibilityManager.handleUntrustedTrigger()
+			}
 			return
 		}
 
@@ -122,8 +177,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		items.forEach(menu.addItem)
 		activeMenu = menu
 
+		let appInstance = NSApplication.shared as? MenuAnywhereApplication
+		appInstance?.onTrackingEvent = { [weak self] event in
+			self?.handleTrackingEvent(event) ?? false
+		}
+
 		menuState = .open(menu)
 		let didSelect = menu.popUp(positioning: nil, at: location, in: nil)
+		appInstance?.onTrackingEvent = nil
 		lastMenuClosedTime = GetCurrentEventTime()
 		menuState = .idle
 

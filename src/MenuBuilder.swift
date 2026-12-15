@@ -248,7 +248,6 @@ extension NSEvent.ModifierFlags {
 		if mods & 2 != 0 { flags.insert(.option) }
 		if mods & 4 != 0 { flags.insert(.control) }
 		if mods & 8 == 0 { flags.insert(.command) }
-		if mods & 16 != 0 { flags.insert(.function) }
 		return flags
 	}
 }

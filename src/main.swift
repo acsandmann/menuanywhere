@@ -1,12 +1,12 @@
 import Cocoa
 
+setvbuf(stdout, nil, _IOLBF, 0)
+
 do {
 	let singletonLock = try SingletonLock()
 
-	let app = NSApplication.shared
+	let app = MenuAnywhereApplication.shared
 	app.setActivationPolicy(.accessory)
-
-	AccessibilityManager.ensurePermissions()
 
 	let delegate = AppDelegate(singletonLock: singletonLock)
 	app.delegate = delegate
