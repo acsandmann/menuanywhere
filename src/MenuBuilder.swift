@@ -100,7 +100,6 @@ final class MenuBuilder {
 				}
 
 				let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-				item.representedObject = child
 				item.isEnabled = isEnabled
 
 				if let mark, !mark.isEmpty {
@@ -117,6 +116,7 @@ final class MenuBuilder {
 				)
 
 				if !hasSubmenu, isEnabled {
+					item.representedObject = child
 					item.target = target
 					item.action = action
 				}

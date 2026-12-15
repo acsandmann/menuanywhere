@@ -24,7 +24,9 @@ enum KeyMappings {
 	]
 
 	static let modifiers: [String: UInt32] = [
-		"control": UInt32(controlKey), "shift": UInt32(shiftKey),
-		"option": UInt32(optionKey), "command": UInt32(cmdKey),
+		"control": UInt32(controlKey), "ctrl": UInt32(controlKey),
+		"shift": UInt32(shiftKey),
+		"option": UInt32(optionKey), "opt": UInt32(optionKey), "alt": UInt32(optionKey),
+		"command": UInt32(cmdKey), "cmd": UInt32(cmdKey),
 	]
 }

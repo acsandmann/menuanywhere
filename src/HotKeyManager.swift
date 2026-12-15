@@ -2,7 +2,7 @@ import Carbon
 
 final class HotKeyManager {
 	static let signature: OSType = 0x4D62_6172 // "Mbar"
-	private static let hotKeyID = EventHotKeyID(signature: signature, id: 1)
+	static let hotKeyID = EventHotKeyID(signature: signature, id: 1)
 	private static let eventType = EventTypeSpec(
 		eventClass: OSType(kEventClassKeyboard),
 		eventKind: UInt32(kEventHotKeyPressed)
@@ -28,11 +28,16 @@ final class HotKeyManager {
 			return false
 		}
 
-		let modifiers = config.modifiers
-			.compactMap { KeyMappings.modifiers[$0.lowercased()] }
-			.reduce(0, |)
+		var modifiers: UInt32 = 0
+		for name in config.modifiers {
+			guard let flag = KeyMappings.modifiers[name.lowercased()] else {
+				print("Unknown modifier: \(name)")
+				return false
+			}
+			modifiers |= flag
+		}
 
-		guard registerHotKey(keyCode: keyCode, modifiers: modifiers), setupEventHandler() else {
+		guard setupEventHandler(), registerHotKey(keyCode: keyCode, modifiers: modifiers) else {
 			cleanup()
 			return false
 		}
@@ -86,7 +91,8 @@ private func hotKeyHandler(
 			EventParamType(typeEventHotKeyID), nil,
 			MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID
 		) == noErr,
-		hotKeyID.signature == HotKeyManager.signature
+		hotKeyID.signature == HotKeyManager.signature,
+		hotKeyID.id == HotKeyManager.hotKeyID.id
 	else {
 		return OSStatus(eventNotHandledErr)
 	}

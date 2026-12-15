@@ -3,10 +3,10 @@ import Cocoa
 do {
 	let singletonLock = try SingletonLock()
 
-	AccessibilityManager.ensurePermissions()
-
 	let app = NSApplication.shared
 	app.setActivationPolicy(.accessory)
+
+	AccessibilityManager.ensurePermissions()
 
 	let delegate = AppDelegate(singletonLock: singletonLock)
 	app.delegate = delegate

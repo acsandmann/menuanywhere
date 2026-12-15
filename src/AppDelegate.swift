@@ -4,7 +4,7 @@ import Cocoa
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	private enum MenuState {
 		case idle
-		case pendingOpen
+		case pendingOpen(UInt64)
 		case open(NSMenu)
 		case closing
 	}
@@ -12,9 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	private let singletonLock: SingletonLock
 	private let hotKeyManager = HotKeyManager()
 	private let menuBuilder = MenuBuilder()
-	private weak var currentApp: NSRunningApplication?
+	private var currentApp: NSRunningApplication?
 	private var activeMenu: NSMenu?
 	private var menuState: MenuState = .idle
+	private var openGeneration: UInt64 = 0
 	private var lastMenuClosedTime: EventTime = 0
 	private let axActionQueue = DispatchQueue(
 		label: "com.menuanywhere.axaction", qos: .userInitiated
@@ -40,10 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	private func handleHotKey(eventTime: EventTime) {
 		switch menuState {
 		case .idle:
-			guard eventTime > lastMenuClosedTime else { return }
-			menuState = .pendingOpen
+			if eventTime > 0, eventTime <= lastMenuClosedTime { return }
+			openGeneration &+= 1
+			let generation = openGeneration
+			menuState = .pendingOpen(generation)
 			DispatchQueue.main.async { [weak self] in
-				self?.showMenu(at: NSEvent.mouseLocation)
+				self?.showMenu(at: NSEvent.mouseLocation, generation: generation)
 			}
 		case .pendingOpen:
 			menuState = .idle
@@ -62,8 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		}
 	}
 
-	private func showMenu(at location: NSPoint) {
-		guard case .pendingOpen = menuState else { return }
+	private func showMenu(at location: NSPoint, generation: UInt64) {
+		guard case let .pendingOpen(pendingGen) = menuState, pendingGen == generation else {
+			return
+		}
 
 		if let existing = activeMenu {
 			cleanupMenu(existing)

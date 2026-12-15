@@ -16,7 +16,7 @@ enum AccessibilityManager {
 			if AXIsProcessTrusted() {
 				print("Permissions granted, restarting...")
 				timer.invalidate()
-				NSApp.terminate(nil)
+				NSApplication.shared.terminate(nil)
 			}
 		}
 	}
